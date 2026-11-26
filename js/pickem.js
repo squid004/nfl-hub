@@ -1157,7 +1157,8 @@ const Pickem = {
 
   async pick(week, gameId, team, spread) {
     try {
-      await DB.setPickemPick(+week, gameId, team, spread === '' ? null : spread);
+      if (Auth.pickerMode()) await DB.setPlayerFinalPick(App._ctx.season, +week, gameId, team, spread);
+      else await DB.setPickemPick(+week, gameId, team, spread === '' ? null : spread);
       // show the new selection (card colours, win chance, CBS status) right away; the reload then confirms it from the database
       const ctx = App._ctx;
       if (ctx && ctx.week === +week) {
@@ -1172,11 +1173,16 @@ const Pickem = {
   // same team as the real pick, then reload so the card fills in.
   async gutpick(week, gameId, team, spread, home, away) {
     try {
-      await DB.recordGutPick(gameId, { pick: team, week: +week, season: App._ctx ? App._ctx.season : null, home, away });
-      await DB.setPickemPick(+week, gameId, team, spread === '' ? null : spread);
+      if (Auth.pickerMode()) {
+        await DB.setPlayerGutPick(App._ctx.season, +week, gameId, team, spread);
+      } else {
+        await DB.recordGutPick(gameId, { pick: team, week: +week, season: App._ctx ? App._ctx.season : null, home, away });
+        await DB.setPickemPick(+week, gameId, team, spread === '' ? null : spread);
+      }
       const ctx = App._ctx;
       if (ctx && ctx.week === +week) {
         ctx.pPicks = { ...(ctx.pPicks || {}), [gameId]: { ...((ctx.pPicks || {})[gameId] || {}), week: +week, game_id: gameId, pick: team } };
+        ctx.gutPicks = { ...(ctx.gutPicks || {}), [gameId]: { pick: team, week: +week } };
         Pickem.render(ctx, 'ml');
       }
       App.reload(true);

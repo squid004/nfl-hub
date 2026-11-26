@@ -13,6 +13,10 @@ const Auth = {
   ENFORCE: true,
   session: null,
   isOwner: false,
+  // An approved picker (supabase/pickers.sql): may make their own Moneyline gut + final picks,
+  // saved to player_pick, but is otherwise view-only.
+  isPicker: false,
+  _role: 'none',
 
   async init() {
     const sb = DB._sb;
@@ -39,10 +43,26 @@ const Auth = {
       const { data, error } = await DB._sb.from('app_owner').select('user_id').eq('user_id', this.session.user.id).maybeSingle();
       this.isOwner = error ? true : !!data;
     } catch { this.isOwner = true; }
+    this.isPicker = false;
+    if (!this.isOwner) {
+      // Unlike app_owner, a missing picker table (pickers.sql not run yet) means "not a picker".
+      try {
+        const { data, error } = await DB._sb.from('picker').select('user_id').eq('user_id', this.session.user.id).maybeSingle();
+        this.isPicker = !error && !!data;
+      } catch { this.isPicker = false; }
+    }
   },
 
   // True if the page should offer edit controls.
   canWrite() { return !this.ENFORCE || (!!this.session && this.isOwner); },
+
+  // A signed-in approved picker who is not the owner: their Moneyline picks go to player_pick.
+  pickerMode() { return !!this.session && !this.canWrite() && this.isPicker; },
+
+  // True if the Moneyline pick / gut-pick buttons should work for this visitor.
+  canPick() { return this.canWrite() || this.pickerMode(); },
+
+  _roleNow() { return this.canWrite() ? 'owner' : (this.pickerMode() ? 'picker' : 'none'); },
 
   async signIn() {
     const { error } = await DB._sb.auth.signInWithOAuth({
@@ -60,19 +80,34 @@ const Auth = {
     const box = document.getElementById('auth-box');
     if (box) {
       box.innerHTML = this.session
-        ? `<span class="small muted" title="${esc(this.session.user.email || '')}">${this.isOwner ? 'Owner' : 'Signed in (not owner)'}</span>
+        ? `<span class="small muted" title="${esc(this.session.user.email || '')}">${this.isOwner ? 'Owner' : (this.isPicker ? 'Picker' : 'Signed in (not owner)')}</span>
            <button data-auth="signout" class="small">Sign out</button>`
         : `<button data-auth="signin" class="small">Sign in with Google</button>`;
     }
     document.body.classList.toggle('read-only', !this.canWrite());
+    document.body.classList.toggle('can-pick', this.canPick());
     const note = document.getElementById('read-only-note');
-    if (note) note.hidden = this.canWrite();
+    if (note) note.hidden = this.canPick();
+    // The page loaded before sign-in resolved (or the role changed): reload so the Moneyline
+    // cards show this visitor's own picks (pickers) instead of the owner's, or vice versa.
+    const role = this._roleNow();
+    if (role !== this._role) {
+      this._role = role;
+      if (typeof App !== 'undefined' && App._ctx) App.reload(true);
+    }
   },
 
   // Gate for every click that writes. Returns true if allowed; otherwise explains why.
   guard() {
     if (this.canWrite()) return true;
     Toast.show(this.session ? 'This account is not the owner of this hub.' : 'Sign in to edit.', 'warn');
+    return false;
+  },
+
+  // Gate for Moneyline pick / gut-pick clicks: the owner or an approved picker.
+  guardPick() {
+    if (this.canPick()) return true;
+    Toast.show(this.session ? 'This account is not approved to make picks.' : 'Sign in to pick.', 'warn');
     return false;
   },
 };

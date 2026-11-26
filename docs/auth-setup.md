@@ -53,3 +53,25 @@ table public-read and owner-only-write. Its header contains the one-statement ro
 
 Writes now ask Supabase for the written row back and show an error toast if nothing changed, because a blocked UPDATE under
 row-level security can otherwise touch 0 rows without raising an error.
+
+## 8. Approved pickers (other sign-ins making Moneyline picks)
+Run all of `supabase/pickers.sql` once (after `auth.sql`). It adds a `picker` allowlist and a `player_pick` table:
+each approved account makes its own blind gut pick (write-once) and final pick per game, until kickoff. Before
+kickoff a pick is visible only to its owner and to you; after kickoff it's public. Your own picks are unchanged
+(`pickem_pick` + the `gut_picks` kv row).
+
+To add someone, have them sign in once with Google, then run:
+
+```sql
+insert into picker (user_id, display_name)
+select id, 'Their Name' from auth.users where email = 'their.email@gmail.com';
+```
+
+They see the same Moneyline cards with their own picks; every other control stays view-only.
+To see everyone's picks with names: `select p.display_name, pp.* from player_pick pp join picker p using (user_id) order by pp.week, pp.game_id;`
+
+Testing checklist:
+- [ ] As a picker: a locked card unlocks on the first click; changing the pick later keeps `gut_pick` and updates `final_pick`
+- [ ] As a picker: clicking a pick after kickoff shows the "picks close at kickoff" toast
+- [ ] Signed out: another picker's pick for a game that hasn't started isn't returned by `player_pick`
+- [ ] As the owner: your Moneyline picks still save to `pickem_pick` as before

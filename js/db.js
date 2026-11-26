@@ -298,9 +298,42 @@ const DB = {
   // --- writes ---
   // Under row-level security a blocked UPDATE/UPSERT can quietly touch 0 rows with no error, so every
   // write asks for its rows back (.select()) and treats an empty result as "not allowed".
-  _written({ data, error }, what) {
+  _written({ data, error }, what, hint = 'sign in as the owner') {
     if (error) throw error;
-    if (!data || !data.length) throw new Error(`${what} was not saved -- sign in as the owner`);
+    if (!data || !data.length) throw new Error(`${what} was not saved -- ${hint}`);
+  },
+
+  // --- approved pickers (supabase/pickers.sql) ---
+  // One player_pick row per (signed-in picker, game). The database stamps the times, keeps the gut
+  // pick write-once, and refuses writes after kickoff; this layer only shapes the rows.
+  // Returned in the same shapes as pickemPicks()/gutPicks() so the Moneyline cards render unchanged.
+  async myPlayerPicks(season, week) {
+    const uid = Auth.session && Auth.session.user.id;
+    const out = { pPicks: {}, gutPicks: {} };
+    if (!uid) return out;
+    const { data } = await this._c().from('player_pick').select('*')
+      .eq('user_id', uid).eq('season', season).eq('week', week);
+    (data || []).forEach(r => {
+      if (r.final_pick) out.pPicks[r.game_id] = { week: r.week, game_id: r.game_id, pick: r.final_pick, spread_at_pick: r.final_spread };
+      if (r.gut_pick) out.gutPicks[r.game_id] = { pick: r.gut_pick, week: r.week, season: r.season, at: r.gut_at };
+    });
+    return out;
+  },
+
+  // First blind click: the gut pick, saved as the final pick too (same as the owner's flow).
+  async setPlayerGutPick(season, week, gameId, team, spread) {
+    const s = (spread == null || spread === '') ? null : Number(spread);
+    this._written(await this._c().from('player_pick')
+      .upsert({ user_id: Auth.session.user.id, season, week, game_id: gameId,
+                gut_pick: team, gut_spread: s, final_pick: team, final_spread: s },
+              { onConflict: 'user_id,game_id' }).select(), 'Your gut pick', 'picks close at kickoff and need an approved picker account');
+  },
+
+  async setPlayerFinalPick(season, week, gameId, team, spread) {
+    this._written(await this._c().from('player_pick')
+      .upsert({ user_id: Auth.session.user.id, season, week, game_id: gameId,
+                final_pick: team, final_spread: (spread == null || spread === '') ? null : Number(spread) },
+              { onConflict: 'user_id,game_id' }).select(), 'Your pick', 'picks close at kickoff and need an approved picker account');
   },
 
   async setPickemPick(week, gameId, team, spread) {

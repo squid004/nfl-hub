@@ -64,8 +64,10 @@ const App = {
     document.body.addEventListener('click', e => {
       const b = e.target.closest('button[data-act]');
       if (!b) return;
-      // every click that writes goes through the owner guard (a cosmetic layer; the database enforces it)
-      if (['pick', 'gutpick', 'atspick', 'refresh'].includes(b.dataset.act) && !Auth.guard()) return;
+      // every click that writes goes through a guard (a cosmetic layer; the database enforces it):
+      // Moneyline picks are open to the owner and approved pickers, everything else to the owner only
+      if (['pick', 'gutpick'].includes(b.dataset.act) && !Auth.guardPick()) return;
+      if (['atspick', 'refresh'].includes(b.dataset.act) && !Auth.guard()) return;
       if (b.dataset.act === 'pick') Pickem.pick(b.dataset.week, b.dataset.game, b.dataset.team, b.dataset.spread);
       if (b.dataset.act === 'gutpick') Pickem.gutpick(b.dataset.week, b.dataset.game, b.dataset.team, b.dataset.spread, b.dataset.home, b.dataset.away);
       if (b.dataset.act === 'atspick') Pickem.atspick(b.dataset.week, b.dataset.game, b.dataset.team, b.dataset.spread);
@@ -196,11 +198,15 @@ const App = {
           (powerSeries[team] = powerSeries[team] || []).push({ label: 'Now', score: info.score_display, elo: info.ratings ? info.ratings.elo : null });
         }
       }
-      const ctx = { prevPower, powerSeries, week: viewWeek, liveWeek, isPastWeek: isPast, season, games, odds, bestPrice, bookOdds, elway, yRoster, eRoster, pPicks, aPicks,
+      // An approved picker sees and makes their OWN Moneyline picks (player_pick), in the same shapes
+      // as the owner's, so the cards (blind gut lock included) render unchanged.
+      const mine = Auth.pickerMode() ? await DB.myPlayerPicks(season, viewWeek) : null;
+      const ctx = { prevPower, powerSeries, week: viewWeek, liveWeek, isPastWeek: isPast, season, games, odds, bestPrice, bookOdds, elway, yRoster, eRoster,
+                    pPicks: mine ? mine.pPicks : pPicks, aPicks,
                     refreshReq, lastRefresh, hist, bSnap,
                     edgeLog, edgeBias, edgeLeaderboard,
                     injuries, spreadHist, elwayQb1, teamRatings, qbDepthChart, parlaySnapshot, historicalPower, elwayScoreHistory,
-                    pipelineHealth, gutPicks, prospectiveLog, poolRec, poolSim, poolTb, poolBacktest };
+                    pipelineHealth, gutPicks: mine ? mine.gutPicks : gutPicks, prospectiveLog, poolRec, poolSim, poolTb, poolBacktest };
       this._ctx = ctx;
       for (const g of games) {
         const ls = this._lineScores.get(g.game_id);

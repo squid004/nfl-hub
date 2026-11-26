@@ -262,8 +262,8 @@ summary { cursor:pointer; }
 
 /* auth: header control, read-only mode, toasts */
 #auth-box { display:inline-flex; align-items:center; gap:6px; }
-body.read-only button[data-act="pick"],
-body.read-only button[data-act="gutpick"],
+body.read-only:not(.can-pick) button[data-act="pick"],
+body.read-only:not(.can-pick) button[data-act="gutpick"],
 body.read-only button[data-act="atspick"],
 body.read-only button[data-act="refresh"] { opacity:.45; cursor:not-allowed; }
 #toast-host { position:fixed; right:14px; bottom:14px; display:flex; flex-direction:column; gap:8px; z-index:1000; max-width:min(92vw,360px); }
@@ -570,17 +570,19 @@ button.small, .chips button { font-size: var(--fs-sm); }
    auth.js puts body.read-only on whenever the visitor can't write (signed out, or signed
    in but not the app_owner) and shows #read-only-note. Edit controls then read as plain
    values: the chosen pick stays highlighted, everything else is quiet text. auth.js's
-   guard still blocks any write that gets through (e.g. from the keyboard). */
+   guard still blocks any write that gets through (e.g. from the keyboard).
+   body.can-pick (an approved picker, supabase/pickers.sql) keeps the Moneyline pick and
+   gut-pick buttons live; everything else stays view-only. */
 body.read-only [data-act="refresh"],
 body.read-only #auth-box [data-auth="signin"] { display: none; }
-body.read-only button[data-act="pick"],
+body.read-only:not(.can-pick) button[data-act="pick"],
 body.read-only button[data-act="atspick"],
-body.read-only button[data-act="gutpick"] {
+body.read-only:not(.can-pick) button[data-act="gutpick"] {
   opacity: 1; cursor: default; pointer-events: none;
   background: transparent; border-color: transparent; color: var(--dim);
   min-height: 0; min-width: 0; padding: 3px 10px; font-weight: 500;
 }
-body.read-only button[data-act="pick"].primary,
+body.read-only:not(.can-pick) button[data-act="pick"].primary,
 body.read-only button[data-act="atspick"].primary {
   background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 55%, transparent); color: var(--text);
 }
@@ -684,9 +686,9 @@ body.read-only input[data-act="tb-input"] {
   .game-card-pick > button { min-width: 64px; }
   #backtest-cell-chip button { min-height: 32px; }
   /* view-only pick buttons aren't tap targets: keep them compact */
-  body.read-only button[data-act="pick"],
+  body.read-only:not(.can-pick) button[data-act="pick"],
   body.read-only button[data-act="atspick"],
-  body.read-only button[data-act="gutpick"] { min-height: 0; min-width: 0; }
+  body.read-only:not(.can-pick) button[data-act="gutpick"] { min-height: 0; min-width: 0; }
   input[type="range"] { min-height: 44px; }
 }
 
