@@ -98,3 +98,34 @@ New whole-drive metric for offense and defense (summed play EPA per drive, penal
 2. v77: turnover-luck split.
 3. Decide path B vs. C for player-level information after the owner answers what PFF access exists.
 4. Freeze R's definition and start the weekly prospective log (production, R and the market side by side on Model Trends).
+
+## v84: drive model replacing EPA (research only)
+
+Script: research/edge_signal_test_v84_drive_model_replacing_epa.py. Points = predicted drives (own/opponent drives-per-game ratings, all drives counted) x predicted points per drive (EPD offense/defense, Elo, home/away; R0 non-EPA inputs kept in D2/D4). Baseline B: v77 one-stage points model on the EPA stat set (AUC 0.6966, LL 0.6279, 3,906 games).
+
+| Variant | AUC | LL | dLL vs B | P(dLL<=0) | Seasons better | Verdict |
+|---|---|---|---|---|---|---|
+| D1 one-stage, EPD swapped for EPA | 0.6973 | 0.6271 | +0.0008 | 0.17 | 67% | do not adopt |
+| D2 two-stage pace x ppd | 0.6969 | 0.6269 | +0.0010 | 0.18 | 67% | do not adopt |
+| D3 two-stage pure (EPD + Elo + home) | 0.6977 | 0.6263 | +0.0016 | 0.08 | 67% | do not adopt |
+| D4 D2 + 3-minute EPD | 0.6977 | 0.6268 | +0.0011 | 0.14 | 60% | do not adopt |
+
+Reading: EPD replaces rush/pass EPA at least as well (every variant nominally ahead, none significant, and the confirm half (>2018) AUC is slightly negative for D2-D4). The pure D3 is the simplest and best nominally, so the drive metrics carry the same information with fewer inputs. The pace term does not help points MAE (drives MAE 1.32 vs a ~11 drive mean).
+
+## Drive expected-points baseline (r_drive_ep_baseline.py, descriptive)
+
+Expected points per drive by yard line, no time pressure (drives starting Q1/Q3, no garbage time, 2018-2025). Drive points: TD 6 + actual try, FG 3, punt 0, pick-six -6 - try, safety -2; punt/FG return scores count 0 (special teams). Observations are every fresh series (1st-and-10 or 1st-and-goal) rather than only drive starts: r_drive_series_dependence.py found no first-down momentum once offense/defense-season quality is controlled (k=5+ series: -0.3 pts conversion, CI includes 0), so a mid-drive 1st-and-10 stands in for a drive start (7-17x more data in opponent territory). Fit per yard line: kernel bandwidth 1.5 yards within 10 of either goal line widening to 5, monotone step, drive-clustered bootstrap. Key values: own 1 0.35, own 25 1.96, midfield 3.14, opp 20 4.78, opp 10 5.19, opp 1 6.31.
+Known limit: from the opponent's 30 inward the observed teams are better than average (+0.12 to +0.27 offense+defense quality), so the curve there reads "average team that reaches this spot", not "average team". Matters for per-series credit, barely for per-drive-start measurement. Time effect (Q2/Q4) not yet modeled.
+
+## v89: drive curve and early-season reliability (NO-GO)
+
+Script: research/edge_signal_test_v89_drive_curve_early_season_reliability.py. Question: does measuring a team's drives against the curve (points minus curve value at each drive's start, curve fitted walk-forward on prior seasons) make weeks 1-4 more predictive of the rest of the season than raw points per drive? 2019-2025, 224 team-seasons per unit, median 18 early drives.
+
+| Unit | r(raw) | r(curve-adjusted) | dr |
+|---|---|---|---|
+| Offense | 0.388 | 0.375 | -0.012 |
+| Defense | 0.164 | 0.188 | +0.024 |
+| Pooled | | | +0.006 [-0.012, +0.022] |
+
+Verdict: NO-GO (pre-registered rule needed the pooled CI above 0). Secondary: same picture at weeks 2/6/8 and in a wider all-quarter population; defense gains slightly at every window, offense loses slightly; the bespoke curve beats nflverse first-snap ep as the yardstick (pooled dr +0.011 [+0.002, +0.021]).
+Reading: field position explains only about 4% of the early-season spread (sd of a team's mean curve value 0.18 points vs 0.86 for raw points per drive; average start sd 3.8 yards). Early-season noise is drive outcomes, not starting spots, so a field-position correction cannot materially stabilise small samples; shrinkage toward a prior is the tool for that. The curve's value is in decomposition (separating special teams/field position from offense/defense), not in noise reduction.
