@@ -4,7 +4,7 @@ Question (owner, 2026-11-23): with no time pressure, how many points does an ave
 
 Definitions (fixed before the first run):
   * Drive: nflverse (game_id, fixed_drive), regular season 2018-2025 (nflfastR's current era, era4), offensive plays only.
-  * No time pressure: the drive begins in Q1 or Q3 (15:00 or more left in the half), so the clock cannot end it and no team is
+  * No time pressure: the drive begins in Q1 or Q3 (see the 2026-12-07 revision for Q2) (15:00 or more left in the half), so the clock cannot end it and no team is
     protecting a lead late. Garbage-time drives are discarded (any snap with win probability under 5% or over 95%), as in v83.
   * Drive points, offense's perspective (owner, 2026-11-23: place kicking counts for the offense, a punt is 0):
       offensive TD on a run/pass play = 6 + the try's actual result (PAT good 1, two-point success 2, else 0), FG made = 3,
@@ -23,6 +23,11 @@ Revision 2026-11-24 (owner: "do it", after r_drive_series_dependence.py found no
     value to never rise as distance to the goal line grows.
   * Intervals: Poisson bootstrap resampling whole drives (one drive contributes several series), refitting the curve each time.
   * The previous drive-start-only curve (5-yard kernel, no monotone step) is kept in the output as start_only for comparison.
+Revision 2026-12-07 (owner): eligible drives also include Q2 drives starting with more than 4:00 left in the half (Q2 drives from
+4:00 up scored like Q1/Q3 drives: residual ~0, end-of-half rate under 0.5%), and every drive containing a qb_kneel is excluded (a
+kneel is a clock decision, not offense or defense performance). Q4 and overtime drives stay excluded entirely (play-calling shifts
+with score from the start of Q4: r_drive_game_state.py, r_drive_situation_index.py); they are for a separate late-game block. Fresh series no longer need a Q1/Q3 snap: a series inside an
+eligible drive inherits the drive's time-free status (a Q2 drive starting at 4:01 can reach the 2:00 warning; accepted).
 Diagnostics only (not part of the baseline): nflverse ep on the same snaps, home vs away, and roof (open -> outdoors, closed -> dome).
 
 Run: PYTHONPATH=. python research/r_drive_ep_baseline.py  -> research/output/r_drive_ep_baseline.csv
@@ -49,13 +54,14 @@ SERIES_PLAYS = {"run", "pass", "no_play", "qb_kneel", "qb_spike"}
 WANT = {"game_id", "play_id", "fixed_drive", "fixed_drive_result", "posteam", "defteam", "home_team", "location", "roof", "play_type",
         "yardline_100", "qtr", "half_seconds_remaining", "wp", "ep", "down", "ydstogo", "touchdown", "td_team", "field_goal_result",
         "safety", "season_type", "play_deleted", "extra_point_result", "two_point_attempt", "two_point_conv_result",
-        "series", "series_success", "series_result"}
+        "series", "series_success", "series_result", "score_differential", "posteam_timeouts_remaining",
+        "defteam_timeouts_remaining", "xpass", "no_huddle"}
 YARDS = np.arange(1, 100)
 
 
 def _load(season: int) -> pd.DataFrame:
     """Offensive plays (and PAT/two-point tries) of the season's regular-season games, cached per season (gitignored)."""
-    path = os.path.join(CACHE, f"drive_series_{season}.parquet")
+    path = os.path.join(CACHE, f"drive_v3_{season}.parquet")
     if os.path.exists(path):
         return pd.read_parquet(path)
     for attempt in range(6):
@@ -91,6 +97,15 @@ def _drive_points(plays: pd.DataFrame) -> pd.DataFrame:
     return plays.assign(pts=pts, is_try=is_try, try_pts=np.where(is_try, try_pts, 0))
 
 
+def eligible(d: pd.DataFrame) -> pd.Series:
+    """Time-free, non-garbage, non-kneel drives: start in Q1/Q3, or in Q2 with more than 4:00 left in the half (owner, 2026-12-07);
+    no qb_kneel play on the drive; every snap at win probability 5-95%. Q4 and overtime drives are excluded by design (owner,
+    2026-12-07): from the start of Q4 the situation index splits by score (68% of Q4 10-15:00 drives move expected pass rate by more
+    than 5 pp), so late-game drives are left for a separate metric or model."""
+    timed_ok = d["qtr"].isin([1, 3]) | ((d["qtr"] == 2) & (d["hsr0"] > 240))
+    return timed_ok & ~d["kneel"] & (d["wp_min"] >= WP_LO) & (d["wp_max"] <= WP_HI)
+
+
 def drives(eligible_only: bool = True) -> pd.DataFrame:
     """One row per drive: start spot, points, outcome, first-snap nflverse ep / wp / clock, home flag, roof group. By default only the
     baseline's eligible drives (Q1/Q3 start, no garbage time); eligible_only=False keeps every single-offense drive for callers that
@@ -102,7 +117,8 @@ def drives(eligible_only: bool = True) -> pd.DataFrame:
         off = p[~p["is_try"]].assign(td_off=lambda x: x["pts"] == 6, td_def=lambda x: x["pts"] == -6)
         g = off.groupby(["game_id", "fixed_drive"], sort=False)
         d = g.agg(season=("season", "first"), team=("posteam", "first"), opp=("defteam", "first"), wp0=("wp", "first"),
-                  hsr0=("half_seconds_remaining", "first"), n_off=("posteam", "nunique"), start=("yardline_100", "first"),
+                  hsr0=("half_seconds_remaining", "first"), sd0=("score_differential", "first"),
+                  kneel=("play_type", lambda s: bool((s == "qb_kneel").any())), n_off=("posteam", "nunique"), start=("yardline_100", "first"),
                   qtr=("qtr", "first"), down=("down", "first"), ydstogo=("ydstogo", "first"), ep0=("ep", "first"),
                   wp_min=("wp", "min"), wp_max=("wp", "max"), base=("pts", "sum"), n_td_off=("td_off", "sum"), n_td_def=("td_def", "sum"),
                   nv_result=("fixed_drive_result", "first"), home_team=("home_team", "first"), location=("location", "first"),
@@ -119,8 +135,8 @@ def drives(eligible_only: bool = True) -> pd.DataFrame:
     n_all = len(d)
     d = d[(d["n_off"] == 1) & d["start"].between(1, 99)]
     if eligible_only:
-        d = d[d["qtr"].isin([1, 3]) & (d["wp_min"] >= WP_LO) & (d["wp_max"] <= WP_HI)]
-        print(f"  drives: {n_all} total, {len(d)} eligible (Q1/Q3 start, no garbage time)", file=sys.stderr)
+        d = d[eligible(d)]
+        print(f"  drives: {n_all} total, {len(d)} eligible (Q1/Q3, or Q2 with > 4:00 left; no kneels; no garbage time)", file=sys.stderr)
     d = d.assign(home=np.where(d["location"] == "Neutral", np.nan, (d["team"] == d["home_team"]).astype(float)),
                  roof_grp=d["roof"].map({"outdoors": "outdoors", "open": "outdoors", "dome": "dome", "closed": "dome"}))
     return d
@@ -143,7 +159,7 @@ def series_table(d: pd.DataFrame) -> pd.DataFrame:
     sr["k"] = sr.groupby(["game_id", "fixed_drive"]).cumcount() + 1
     goal = sr["ydstogo"] == sr["yardline_100"]
     sr = sr.assign(spot=sr["yardline_100"].astype(int), goal_to_go=goal,
-                   fresh=sr["qtr"].isin([1, 3]) & ((sr["ydstogo"] == 10) | goal) & sr["yardline_100"].between(1, 99),
+                   fresh=((sr["ydstogo"] == 10) | goal) & sr["yardline_100"].between(1, 99),
                    drive_id=sr.groupby(["game_id", "fixed_drive"]).ngroup())
     return sr
 
