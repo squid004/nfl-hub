@@ -28,6 +28,9 @@ Revision 2026-12-07 (owner): eligible drives also include Q2 drives starting wit
 kneel is a clock decision, not offense or defense performance). Q4 and overtime drives stay excluded entirely (play-calling shifts
 with score from the start of Q4: r_drive_game_state.py, r_drive_situation_index.py); they are for a separate late-game block. Fresh series no longer need a Q1/Q3 snap: a series inside an
 eligible drive inherits the drive's time-free status (a Q2 drive starting at 4:01 can reach the 2:00 warning; accepted).
+Revision 2026-12-07b (owner): garbage time is judged at the drive's first snap only (win probability 5-95%), replacing the earlier
+every-snap rule, which dropped drives that crossed the threshold during the drive (disproportionately successful drives by strong
+teams).
 Diagnostics only (not part of the baseline): nflverse ep on the same snaps, home vs away, and roof (open -> outdoors, closed -> dome).
 
 Run: PYTHONPATH=. python research/r_drive_ep_baseline.py  -> research/output/r_drive_ep_baseline.csv
@@ -99,11 +102,13 @@ def _drive_points(plays: pd.DataFrame) -> pd.DataFrame:
 
 def eligible(d: pd.DataFrame) -> pd.Series:
     """Time-free, non-garbage, non-kneel drives: start in Q1/Q3, or in Q2 with more than 4:00 left in the half (owner, 2026-12-07);
-    no qb_kneel play on the drive; every snap at win probability 5-95%. Q4 and overtime drives are excluded by design (owner,
+    no qb_kneel play on the drive; win probability 5-95% at the drive's first snap (owner, 2026-12-07: only drives that START in
+    garbage time are removed; a drive that crosses 95% on its way to scoring is kept, otherwise strong teams lose the drives that
+    built their lead). Q4 and overtime drives are excluded by design (owner,
     2026-12-07): from the start of Q4 the situation index splits by score (68% of Q4 10-15:00 drives move expected pass rate by more
     than 5 pp), so late-game drives are left for a separate metric or model."""
     timed_ok = d["qtr"].isin([1, 3]) | ((d["qtr"] == 2) & (d["hsr0"] > 240))
-    return timed_ok & ~d["kneel"] & (d["wp_min"] >= WP_LO) & (d["wp_max"] <= WP_HI)
+    return timed_ok & ~d["kneel"] & d["wp0"].between(WP_LO, WP_HI)
 
 
 def drives(eligible_only: bool = True) -> pd.DataFrame:

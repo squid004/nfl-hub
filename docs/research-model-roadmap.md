@@ -130,3 +130,13 @@ Script: research/edge_signal_test_v89_drive_curve_early_season_reliability.py. Q
 
 Verdict: NO-GO (pre-registered rule needed the pooled CI above 0). Secondary: same picture at weeks 2/6/8 and in a wider all-quarter population; defense gains slightly at every window, offense loses slightly; the bespoke curve beats nflverse first-snap ep as the yardstick (pooled dr +0.011 [+0.002, +0.021]).
 Reading: field position explains only about 4% of the early-season spread (sd of a team's mean curve value 0.18 points vs 0.86 for raw points per drive; average start sd 3.8 yards). Early-season noise is drive outcomes, not starting spots, so a field-position correction cannot materially stabilise small samples; shrinkage toward a prior is the tool for that. The curve's value is in decomposition (separating special teams/field position from offense/defense), not in noise reduction.
+
+## Direction for the drive metric (owner, 2026-12-07)
+
+Research phase is built block by block; accuracy is assessed later, so building blocks are not each put through an adoption rule.
+- Team strength = offense and defense drive deltas (drive points minus the curve at the start spot), per drive, neutral situations only. Garbage time is judged at the drive's start (revision 2026-12-07b).
+- Field position (special teams, turnover location, starting spots) is a separate block, added back later.
+- Opponent adjustment is the main area to explore: the drive deltas are meant to separate offense and defense cleanly enough that schedule normalisation has a usable signal (v74's null on EPA is not taken as settled for this metric).
+- Sample size: a running metric that carries across seasons according to roster retention and in-season injuries, ultimately using player value (PFF WAR or finer). PFF data stays out of the public repo and the public Supabase tables.
+- Home/away, dome/outdoor and outdoor weather: separate curves or adjustments, if the effects hold up.
+- Late-game (Q4) behaviour: its own metric later; the situation index is a candidate input.
