@@ -182,6 +182,7 @@ def enrich(payload: dict, proj: dict[str, dict], ecr: dict[str, dict]) -> int:
 # retrofitting that would be a much larger, riskier change than two small auth paths
 # coexisting in one file for two different callers.
 import os
+import time
 
 import pandas as pd
 
@@ -210,16 +211,28 @@ def id_crosswalk() -> dict[str, int]:
     return dict(zip(df["gsis_id"], df["fantasypros_id"].astype(int)))
 
 
+QB_FETCH_PAUSE_S = 1.0  # spacing between weekly calls; a back-to-back burst drew HTTP 429s (2026-12-09/10)
+QB_429_RETRIES = 2
+
+
 def _fetch_qb_week(season: int, week: int) -> list[dict]:
     if not _API_KEY_ENV:
         return []
     try:
-        resp = requests.get(
-            "https://api.fantasypros.com/public/v2/json" + f"/nfl/{season}/projections",
-            params={"position": "QB", "week": week, "scoring": "HALF"},
-            headers={"x-api-key": _API_KEY_ENV, "Accept": "application/json"},
-            timeout=TIMEOUT,
-        )
+        # Retry a rate-limited (429) call after the server's Retry-After, else a growing wait.
+        for attempt in range(QB_429_RETRIES + 1):
+            resp = requests.get(
+                "https://api.fantasypros.com/public/v2/json" + f"/nfl/{season}/projections",
+                params={"position": "QB", "week": week, "scoring": "HALF"},
+                headers={"x-api-key": _API_KEY_ENV, "Accept": "application/json"},
+                timeout=TIMEOUT,
+            )
+            if resp.status_code != 429 or attempt == QB_429_RETRIES:
+                break
+            retry_after = resp.headers.get("Retry-After", "")
+            wait = float(retry_after) if retry_after.isdigit() else 5.0 * (attempt + 1)
+            log.info("FantasyPros 429 for %s wk%s; retrying in %.0fs (Retry-After=%r)", season, week, wait, retry_after)
+            time.sleep(min(wait, 60.0))
         resp.raise_for_status()
         data = resp.json()
     except Exception:  # noqa: BLE001 -- best-effort, same soft-fail convention as team_ratings.py
@@ -253,10 +266,14 @@ def qb_projections_by_season(season: int, current_season: int, current_week: int
 
     weeks_needed = range(1, 19) if is_complete_season else range(1, (current_week if season == current_season else 18) + 1)
     have_weeks = set(cached["week"].unique()) if not cached.empty else set()
+    # Current week first: it's the one week qb_fantasy_health depends on, so it shouldn't be
+    # the call that lands after a long burst.
+    todo = [w for w in weeks_needed if w not in have_weeks]
+    todo.sort(key=lambda w: (w != current_week or season != current_season, w))
     new_rows = []
-    for week in weeks_needed:
-        if week in have_weeks:
-            continue
+    for i, week in enumerate(todo):
+        if i:
+            time.sleep(QB_FETCH_PAUSE_S)
         new_rows.extend(_fetch_qb_week(season, week))
     if new_rows:
         cached = pd.concat([cached, pd.DataFrame(new_rows)], ignore_index=True)

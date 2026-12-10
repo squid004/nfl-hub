@@ -60,12 +60,21 @@ each approved account makes its own blind gut pick (write-once) and final pick p
 kickoff a pick is visible only to its owner and to you; after kickoff it's public. Your own picks are unchanged
 (`pickem_pick` + the `gut_picks` kv row).
 
-To add someone, have them sign in once with Google, then run:
+To add someone (new sign-ups are off since step 5, so their account has to be created for them):
+
+1. Google Cloud Console > OAuth consent screen (Audience) > Test users: add their Gmail.
+2. Supabase > Authentication > Users > Add user > Create new user: their Gmail, any random password,
+   tick Auto Confirm User. When they later sign in with Google, Supabase links that login to this
+   account because the verified email matches.
+3. Run:
 
 ```sql
 insert into picker (user_id, display_name)
 select id, 'Their Name' from auth.users where email = 'their.email@gmail.com';
 ```
+
+Without step 2 their Google sign-in bounces back to the hub still signed out ("View only"), and
+no account is created.
 
 They see the same Moneyline cards with their own picks; every other control stays view-only.
 To see everyone's picks with names: `select p.display_name, pp.* from player_pick pp join picker p using (user_id) order by pp.week, pp.game_id;`
