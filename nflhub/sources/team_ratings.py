@@ -2765,6 +2765,7 @@ def refresh_historical(store, force: bool = False) -> str:
     today = date.today().isoformat()
     if _nflverse_unchanged(store, "historical_power_date", "historical_power_played_n", "historical_power_checked_at", today, force):
         return "cached"
+    fantasypros.use_store(store)
 
     from . import nfl_schedule  # local import: avoid a hard dependency for callers that don't need it
 
@@ -3191,6 +3192,7 @@ def refresh(store, force: bool = False, injuries: dict[str, list[dict]] | None =
     today = date.today().isoformat()
     if _nflverse_unchanged(store, "team_ratings_date", "team_ratings_played_n", "team_ratings_checked_at", today, force):
         return "cached"
+    fantasypros.use_store(store)
 
     from . import nfl_schedule  # local import: avoid a hard dependency for callers that don't need it
 
