@@ -33,7 +33,37 @@ const PipelineHealth = {
             </tr>`).join('')}</tbody>
         </table>`;
 
+    // Data integrity (nflhub/integrity.py, once a day): game log vs nflverse, and each completed week's
+    // graded-game counts per source -- the same counts as the Model Trends weekly bars.
+    const integ = current && current.integrity;
+    const weeks = integ ? Object.keys(integ.weeks || {}).map(Number).sort((a, b) => a - b) : [];
+    const cell = (c, k, pk) => {
+      const expect = c.decided - (pk ? c[pk] : 0);
+      const short = c[k] < expect;
+      return `<td class="num${short ? ' bad' : ''}">${c[k]}${pk && c[pk] ? ` <span class="muted small">(+${c[pk]} pk)</span>` : ''}</td>`;
+    };
+    const integrityHtml = !integ
+      ? `<p class="muted small">No integrity report yet -- it runs once a day with the refresh.</p>`
+      : `<p>${integ.problems.length
+          ? `<span class="chip bad">${integ.problems.length} problem(s)</span>`
+          : '<span class="chip good">All checks pass</span>'} as of ${esc(fmtLocal(integ.checked_at))}.</p>
+        ${integ.problems.length ? `<ul>${integ.problems.map(p => `<li class="small">${esc(p)}</li>`).join('')}</ul>` : ''}
+        ${weeks.length ? `<div><table>
+          <thead><tr><th>Week</th><th class="num">Decided</th><th class="num">Market</th><th class="num">Power</th>
+            <th class="num">ELWAY</th><th class="num">My Gut</th></tr></thead>
+          <tbody>${weeks.map(w => { const c = integ.weeks[w]; return `<tr><td>${w}</td><td class="num">${c.decided}</td>
+            ${cell(c, 'market', 'market_pickem')}${cell(c, 'power')}${w >= 2 ? cell(c, 'elway', 'elway_pickem') : '<td class="num muted">--</td>'}
+            <td class="num">${c.gut}</td></tr>`; }).join('')}</tbody>
+        </table></div>
+        <p class="muted small">Decided = games that didn't end in a tie. Market, Power and ELWAY should each match it, less
+          any pick'em (pk) where that source had no favorite; a short count is red. ELWAY starts in week 2; My Gut counts
+          only the games you gut-picked.</p>` : ''}`;
+
     el.innerHTML = `
+      <div class="panel">
+        <h2>Data integrity</h2>
+        ${integrityHtml}
+      </div>
       <div class="panel">
         <h2>Pipeline Health</h2>
         <p class="muted small">Every 10-minute refresh run isolates each source (schedule,

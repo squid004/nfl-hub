@@ -27,6 +27,7 @@ th,td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); w
 th { color:var(--dim); font-weight:600; font-size:11px; text-transform:uppercase; }
 tr:last-child td { border-bottom:none; }
 .num { text-align:right; font-variant-numeric:tabular-nums; }
+td.bad { color: var(--bad); font-weight: 600; }
 
 .chip {
   display:inline-block; padding:3px 9px; border-radius:999px; font-size:12px;

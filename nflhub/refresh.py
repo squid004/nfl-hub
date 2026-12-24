@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from . import optimizer, store, util
+from . import integrity, optimizer, store, util
 from .config import Config, get_config
 from .sources import (
     actionnetwork,
@@ -81,6 +81,14 @@ def refresh_all(cfg: Config | None = None) -> dict[str, Any]:
         log.exception("schedule refresh failed")
         summary["errors"].append(f"schedule: {exc}")
         games = [dict(g) for g in store.games_for_week(week)]
+
+    # 1b. finish games left mid-play in an earlier week (see heal_stale_games)
+    try:
+        healed = heal_stale_games(store, season, week, nfl_schedule.fetch_scoreboard, datetime.now(timezone.utc))
+        if healed:
+            summary["games_healed"] = healed
+    except Exception as exc:  # noqa: BLE001 - repair is best-effort; never block the rest of refresh
+        log.warning("stale game repair failed: %s", exc)
 
     # Games still in "pre" state -- the market/ELWAY rows for everything else get frozen at
     # whatever was last written while still pre-kickoff (see steps 2 and 2c below), instead
@@ -417,6 +425,25 @@ def refresh_all(cfg: Config | None = None) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001
         log.warning("bookkeeping failed: %s", exc)
 
+    # 5b. data-integrity checks (nflhub/integrity.py): game log vs nflverse, and every completed week's
+    # Market/Power/ELWAY/gut grading counts. Once a day (and right after a repair, so a fix shows at once).
+    # Shown on the Pipeline Health tab, not added to summary["errors"]: a known data gap shouldn't fail every
+    # 10-minute run and bury real source failures.
+    integrity_report: dict[str, Any] | None = None
+    try:
+        raw = store.kv_get(integrity.REPORT_KEY)
+        integrity_report = json.loads(raw) if raw else None
+        today = datetime.now(timezone.utc).date().isoformat()
+        if not integrity_report or integrity_report.get("date") != today or summary.get("games_healed"):
+            integrity_report = integrity.run(store, season)
+            store.kv_set(integrity.REPORT_KEY, json.dumps(integrity_report))
+        summary["integrity"] = f"{len(integrity_report['problems'])} problem(s)"
+    except Exception as exc:  # noqa: BLE001
+        log.warning("integrity check failed: %s", exc)
+        summary["integrity"] = f"error ({exc})"
+        integrity_report = {"checked_at": datetime.now(timezone.utc).isoformat(), "weeks": {},
+                            "problems": [f"the integrity check itself failed to run: {exc}"]}
+
     # 6. pipeline health: one record of this run's per-source errors, appended to a rolling
     # log, for the Pipeline Health tab to read directly -- no push/email, just a page to check.
     try:
@@ -425,6 +452,7 @@ def refresh_all(cfg: Config | None = None) -> dict[str, Any]:
             "checked_at": now_iso,
             "errors": summary["errors"],
             "ok": not summary["errors"],
+            "integrity": integrity_report,
         }))
         if summary["errors"]:
             log_raw = store.kv_get("pipeline_health_log")
@@ -435,6 +463,22 @@ def refresh_all(cfg: Config | None = None) -> dict[str, Any]:
         log.warning("pipeline-health bookkeeping failed: %s", exc)
 
     return summary
+
+
+def heal_stale_games(store_mod, season: int, current_week: int, fetch_scoreboard, now: datetime) -> str | None:
+    """Re-save earlier weeks that still have a game short of final hours after kickoff. current_week() rolls
+    forward the moment every game is final, so the run that would have saved Monday night's final state saves
+    next week instead -- every Monday game from 2026 week 7 on was stuck as "in" (ELWAY's hit rate and pick'em
+    grading skip non-final games). Returns a summary line, or None when nothing was stale."""
+    cutoff = (now - timedelta(hours=6)).isoformat()
+    stale_weeks = sorted({int(g["week"]) for g in store_mod.stale_unfinished_games(cutoff) if g.get("week") != current_week})
+    healed = 0
+    for w in stale_weeks:
+        for g in fetch_scoreboard(season, w):
+            if g.get("state") == "post":
+                store_mod.upsert_game({k: v for k, v in g.items() if not k.startswith("_")})
+                healed += 1
+    return f"{healed} game(s) re-saved from week(s) {stale_weeks}" if stale_weeks else None
 
 
 def _week_first_kickoff(games: list[dict[str, Any]]) -> datetime | None:

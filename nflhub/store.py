@@ -160,6 +160,11 @@ def upsert_odds(o: dict[str, Any]) -> None:
     _upsert("odds", {**o, "updated_at": _now()}, on_conflict="game_id")
 
 
+def stale_unfinished_games(kicked_off_before: str) -> list[dict[str, Any]]:
+    """Games that kicked off before the given UTC ISO time but aren't marked final (normally none)."""
+    return _get("game", {"state": "neq.post", "kickoff": f"lt.{kicked_off_before}", "select": "game_id,week"})
+
+
 def games_for_week(week: int) -> list[dict[str, Any]]:
     return _get("game", {"week": f"eq.{week}", "order": "kickoff"})
 
