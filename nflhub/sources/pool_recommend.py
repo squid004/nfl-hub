@@ -201,7 +201,9 @@ def build(cfg, season: int, week: int, games: list[dict[str, Any]], wk_odds: dic
         if ml_home is None or ml_away is None:
             continue
         lock_key = r.get("gameday") or str(g.get("kickoff", ""))[:10]
-        pg = pool_mc.PoolGame(g["game_id"], g["home"], g["away"], _american_devig_home(ml_home, ml_away), lock_key, num(r, "total_line"))
+        # live DraftKings total first; nflverse's can blank out mid-week (it did for 15 of 16 games on 2026-12-24)
+        total = num(o, "total") if num(o, "total") is not None else num(r, "total_line")
+        pg = pool_mc.PoolGame(g["game_id"], g["home"], g["away"], _american_devig_home(ml_home, ml_away), lock_key, total)
         pg.locked = lock_key in first_by_day and first_by_day[lock_key] <= now
         if g.get("state") == "post" and g.get("home_score") is not None and g.get("away_score") is not None \
                 and g["home_score"] != g["away_score"]:
@@ -291,8 +293,8 @@ def build(cfg, season: int, week: int, games: list[dict[str, Any]], wk_odds: dic
     my_tb = live_tb_by_key.get(_norm(me_name))
     sel = pool_mc.evaluate_card(pgs, opponents, me, sel_card, my_tb if my_tb is not None else round(res.guess), n=n_sims)
 
-    # the pool's tiebreaker game: the last game of the week with a posted total (the rule the simulation uses)
-    tb_idx = max(((g.lock_key, i) for i, g in enumerate(pgs) if g.total_line is not None), default=None)
+    # the pool's tiebreaker game: the week's last game (the rule the simulation uses)
+    tb_idx = max(((g.lock_key, i) for i, g in enumerate(pgs)), default=None)
     tb_game = pgs[tb_idx[1]] if tb_idx else None
     out_games: dict[str, dict[str, Any]] = {}
     for g in pgs:

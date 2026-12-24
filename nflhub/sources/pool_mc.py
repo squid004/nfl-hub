@@ -177,9 +177,10 @@ class Sim:
                         picks[:, j, i] = (t == g.home)
         self.opp_correct = ((picks == out[:, None, :]) & valid[None]).sum(2)          # (n, J)
         # tiebreaker
-        if tiebreak_game_id is None:
-            lines = [(i, g) for i, g in enumerate(games) if g.total_line is not None]
-            tiebreak_game_id = max(lines, key=lambda t: (t[1].lock_key, t[0]))[1].game_id if lines else None
+        if tiebreak_game_id is None and games:
+            # The pool's tiebreaker is always the week's last game, whether or not its total is posted yet (a missing
+            # total falls back to 45 below) -- skipping to an earlier game with a total picked the wrong game.
+            tiebreak_game_id = max(enumerate(games), key=lambda t: (t[1].lock_key, t[0]))[1].game_id
         self.tb_game = tiebreak_game_id
         line = games[self.gidx[tiebreak_game_id]].total_line if tiebreak_game_id else 45.0
         self.line = float(line if line is not None else 45.0)
